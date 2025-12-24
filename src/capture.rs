@@ -1,15 +1,12 @@
 use console::style;
 use crossbeam_channel::Sender;
-use scap::{
-    capturer::{Capturer, Options, Point, Resolution, Size, Area},
-    frame::Frame,
-    Target,
-};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
 use std::thread;
+use std::time::Duration;
+use xcap::Monitor;
 
 use crate::config::{CaptureArea, RecordingConfig};
 
@@ -27,83 +24,61 @@ pub struct RawFrame {
 }
 
 pub fn check_permissions() -> anyhow::Result<()> {
-    if !scap::is_supported() {
-        anyhow::bail!(
-            "Screen capture is not supported on this system.\n\
-             Requires macOS 12.3+ with ScreenCaptureKit."
-        );
-    }
-
-    if scap::has_permission() {
-        println!("{}", style("Screen recording permission granted").green());
-        return Ok(());
-    }
-
-    println!(
-        "{}",
-        style("Screen recording permission required.").yellow()
-    );
-    println!("A system dialog will appear. Please grant access in:");
-    println!("  System Preferences > Privacy & Security > Screen Recording\n");
-
-    scap::request_permission();
-
-    // Give user time to grant permission
-    std::thread::sleep(std::time::Duration::from_secs(2));
-
-    if scap::has_permission() {
-        println!("{}", style("Permission granted!").green());
-        Ok(())
-    } else {
-        anyhow::bail!(
-            "Screen recording permission not granted.\n\
-             Please enable it in System Preferences > Privacy & Security > Screen Recording"
-        )
+    // xcap handles permissions internally, but we can test by trying to get monitors
+    match Monitor::all() {
+        Ok(monitors) if !monitors.is_empty() => {
+            println!("{}", style("Screen recording permission granted").green());
+            Ok(())
+        }
+        Ok(_) => {
+            anyhow::bail!("No monitors found. Please check screen recording permissions.");
+        }
+        Err(e) => {
+            println!(
+                "{}",
+                style("Screen recording permission may be required.").yellow()
+            );
+            println!("Please grant access in:");
+            println!("  System Preferences > Privacy & Security > Screen Recording\n");
+            anyhow::bail!("Failed to access screen: {}", e);
+        }
     }
 }
 
 pub fn get_capture_targets() -> Vec<CaptureTarget> {
-    let targets = scap::get_all_targets();
     let mut result = Vec::new();
 
-    for target in targets {
-        match target {
-            Target::Display(display) => {
-                result.push(CaptureTarget {
-                    id: display.id,
-                    title: display.title.clone(),
-                    is_display: true,
-                });
-            }
-            Target::Window(window) => {
-                if !window.title.is_empty() {
-                    result.push(CaptureTarget {
-                        id: window.id,
-                        title: window.title.clone(),
-                        is_display: false,
-                    });
-                }
-            }
+    if let Ok(monitors) = Monitor::all() {
+        for (i, monitor) in monitors.iter().enumerate() {
+            result.push(CaptureTarget {
+                id: i as u32,
+                title: monitor.name().unwrap_or_else(|_| format!("Display {}", i + 1)),
+                is_display: true,
+            });
         }
     }
 
+    // Note: xcap doesn't support window capture directly, only monitors
     result
 }
 
 pub fn list_targets() -> anyhow::Result<()> {
     let targets = get_capture_targets();
 
-    println!("\n{}", style("Available Capture Targets:").bold().underlined());
+    println!(
+        "\n{}",
+        style("Available Capture Targets:").bold().underlined()
+    );
 
     println!("\n{}:", style("Displays").cyan());
     for target in targets.iter().filter(|t| t.is_display) {
         println!("  [{}] {}", target.id, target.title);
     }
 
-    println!("\n{}:", style("Windows").cyan());
-    for target in targets.iter().filter(|t| !t.is_display) {
-        println!("  [{}] {}", target.id, target.title);
-    }
+    println!(
+        "\n{}",
+        style("Note: Window capture is not supported in this version.").dim()
+    );
 
     Ok(())
 }
@@ -121,95 +96,88 @@ impl CaptureSession {
         }
     }
 
-    fn build_options(&self) -> Options {
-        let mut options = Options {
-            fps: self.config.framerate.as_u32(),
-            show_cursor: self.config.show_cursor,
-            show_highlight: false,
-            output_resolution: Resolution::_1080p,
-            ..Default::default()
-        };
-
-        // Set target based on capture area
-        match &self.config.area {
-            CaptureArea::FullScreen => {
-                // Use primary display (default)
-                options.target = None;
-            }
-            CaptureArea::Window(window_id) => {
-                let targets = scap::get_all_targets();
-                options.target = targets.into_iter().find(|t| {
-                    matches!(t, Target::Window(w) if w.id == *window_id)
-                });
-            }
-            CaptureArea::Region(region) => {
-                options.crop_area = Some(Area {
-                    origin: Point {
-                        x: region.x,
-                        y: region.y,
-                    },
-                    size: Size {
-                        width: region.width,
-                        height: region.height,
-                    },
-                });
-            }
-        }
-
-        options
-    }
-
     pub fn start(&mut self, frame_tx: Sender<RawFrame>) -> anyhow::Result<()> {
         self.is_running.store(true, Ordering::SeqCst);
 
-        let options = self.build_options();
-        let mut capturer = Capturer::build(options)?;
-        capturer.start_capture();
+        let monitors = Monitor::all()?;
+        let monitor_idx = match &self.config.area {
+            CaptureArea::FullScreen => 0,
+            CaptureArea::Window(_) => {
+                println!(
+                    "{}",
+                    style("Window capture not supported, using primary display").yellow()
+                );
+                0
+            }
+            CaptureArea::Region(_) => 0, // Will crop later if needed
+        };
+
+        let monitor = monitors
+            .into_iter()
+            .nth(monitor_idx)
+            .ok_or_else(|| anyhow::anyhow!("No monitor found at index {}", monitor_idx))?;
 
         let is_running = self.is_running.clone();
+        let fps = self.config.framerate.as_u32();
+        let frame_duration = Duration::from_secs_f64(1.0 / fps as f64);
+        let area = self.config.area.clone();
 
         thread::spawn(move || {
             while is_running.load(Ordering::SeqCst) {
-                match capturer.get_next_frame() {
-                    Ok(Frame::BGRA(frame)) => {
-                        let raw_frame = RawFrame {
-                            data: frame.data.to_vec(),
-                            width: frame.width as u32,
-                            height: frame.height as u32,
-                        };
-                        if frame_tx.send(raw_frame).is_err() {
-                            break;
-                        }
-                    }
-                    Ok(Frame::YUVFrame(frame)) => {
-                        // Convert YUV to BGRA (simplified - grayscale from Y plane)
-                        let size = (frame.width * frame.height * 4) as usize;
-                        let mut bgra = vec![0u8; size];
+                let frame_start = std::time::Instant::now();
 
-                        for i in 0..(frame.width * frame.height) as usize {
-                            let y = frame.luminance_bytes[i];
-                            bgra[i * 4] = y;     // B
-                            bgra[i * 4 + 1] = y; // G
-                            bgra[i * 4 + 2] = y; // R
-                            bgra[i * 4 + 3] = 255; // A
+                match monitor.capture_image() {
+                    Ok(image) => {
+                        let width = image.width();
+                        let height = image.height();
+
+                        // Handle region cropping if specified
+                        let (final_data, final_width, final_height): (Vec<u8>, u32, u32) = match &area {
+                            CaptureArea::Region(region) => {
+                                let x = region.x as u32;
+                                let y = region.y as u32;
+                                let w = (region.width as u32).min(width.saturating_sub(x));
+                                let h = (region.height as u32).min(height.saturating_sub(y));
+
+                                let mut cropped = Vec::with_capacity((w * h * 4) as usize);
+                                for py in y..(y + h) {
+                                    for px in x..(x + w) {
+                                        let pixel = image.get_pixel(px, py);
+                                        cropped.extend_from_slice(&pixel.0);
+                                    }
+                                }
+                                (cropped, w, h)
+                            }
+                            _ => (image.into_raw(), width, height),
+                        };
+
+                        // Convert RGBA to BGRA for consistency
+                        let mut bgra: Vec<u8> = final_data;
+                        for chunk in bgra.chunks_exact_mut(4) {
+                            chunk.swap(0, 2); // Swap R and B
                         }
 
                         let raw_frame = RawFrame {
                             data: bgra,
-                            width: frame.width as u32,
-                            height: frame.height as u32,
+                            width: final_width,
+                            height: final_height,
                         };
+
                         if frame_tx.send(raw_frame).is_err() {
                             break;
                         }
                     }
-                    Ok(_) => continue,
-                    Err(_) => {
-                        std::thread::sleep(std::time::Duration::from_millis(1));
+                    Err(e) => {
+                        eprintln!("Capture error: {}", e);
                     }
                 }
+
+                // Maintain target framerate
+                let elapsed = frame_start.elapsed();
+                if elapsed < frame_duration {
+                    thread::sleep(frame_duration - elapsed);
+                }
             }
-            capturer.stop_capture();
         });
 
         Ok(())

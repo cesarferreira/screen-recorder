@@ -1,8 +1,7 @@
 use console::style;
-use dialoguer::{theme::ColorfulTheme, Confirm, FuzzySelect, Input, Select};
+use dialoguer::{theme::ColorfulTheme, Confirm, Input, Select};
 use std::path::PathBuf;
 
-use crate::capture::get_capture_targets;
 use crate::config::{CaptureArea, Framerate, OutputFormat, Quality, RecordingConfig, Region};
 
 pub fn run_wizard() -> anyhow::Result<RecordingConfig> {
@@ -65,7 +64,6 @@ fn prompt_output_path() -> anyhow::Result<PathBuf> {
 fn prompt_capture_area() -> anyhow::Result<CaptureArea> {
     let options = vec![
         "Full screen (primary display)",
-        "Select a window",
         "Custom region",
     ];
 
@@ -78,27 +76,6 @@ fn prompt_capture_area() -> anyhow::Result<CaptureArea> {
     match selection {
         0 => Ok(CaptureArea::FullScreen),
         1 => {
-            let targets = get_capture_targets();
-            let windows: Vec<_> = targets.iter().filter(|t| !t.is_display).collect();
-
-            if windows.is_empty() {
-                println!(
-                    "{}",
-                    style("No windows available, using full screen").yellow()
-                );
-                return Ok(CaptureArea::FullScreen);
-            }
-
-            let window_names: Vec<&str> = windows.iter().map(|w| w.title.as_str()).collect();
-
-            let idx = FuzzySelect::with_theme(&ColorfulTheme::default())
-                .with_prompt("Select window")
-                .items(&window_names)
-                .interact()?;
-
-            Ok(CaptureArea::Window(windows[idx].id))
-        }
-        2 => {
             println!("{}", style("Enter region coordinates:").dim());
 
             let x: f64 = Input::with_theme(&ColorfulTheme::default())

@@ -11,7 +11,7 @@ console = "0.15"
 indicatif = "0.17"
 
 # Screen capture
-scap = "0.0.8"
+xcap = "0.8"
 
 # Image encoding
 image = "0.25"
