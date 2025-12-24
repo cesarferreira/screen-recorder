@@ -1,6 +1,30 @@
 [package]
 name = "screen-recorder"
 version = "0.1.0"
-edition = "2024"
+edition = "2021"
 
 [dependencies]
+# CLI and interaction
+clap = { version = "4", features = ["derive"] }
+dialoguer = { version = "0.11", features = ["fuzzy-select"] }
+console = "0.15"
+indicatif = "0.17"
+
+# Screen capture
+scap = "0.0.8"
+
+# Image encoding
+image = "0.25"
+gifski = "1.32"
+imgref = "1.10"
+rgb = "0.8"
+
+# Async and channels
+crossbeam-channel = "0.5"
+
+# Utilities
+thiserror = "2"
+anyhow = "1"
+chrono = "0.4"
+ctrlc = "3"
+tempfile = "3"
