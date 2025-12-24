@@ -19,11 +19,48 @@ pub enum Command {
     /// Interactive wizard to configure and start recording
     Wizard,
 
+    /// Record a specific application window
+    RecordWindow(RecordWindowArgs),
+
     /// List available capture targets (displays and windows)
     List,
 
     /// Check and request screen recording permissions
     Permissions,
+
+    /// Interactively select a window or region to get its coordinates
+    SelectRegion,
+}
+
+#[derive(Parser, Debug)]
+pub struct RecordWindowArgs {
+    /// Output file path
+    #[arg(short, long)]
+    pub output: PathBuf,
+
+    /// Application name (e.g., "Terminal", "iTerm", "Code")
+    #[arg(short, long)]
+    pub app: Option<String>,
+
+    /// Output format
+    #[arg(short, long, value_enum, default_value = "mp4")]
+    pub format: FormatArg,
+
+    /// Frame rate
+    #[arg(long, value_enum, default_value = "30")]
+    pub fps: FpsArg,
+
+    /// Quality preset
+    #[arg(short, long, value_enum, default_value = "medium")]
+    pub quality: QualityArg,
+
+    /// Maximum duration in seconds
+    #[arg(short, long)]
+    pub duration: Option<u64>,
+
+    /// Padding around the window in pixels
+    #[arg(long, default_value = "0")]
+    pub padding: u32,
 }
 
 #[derive(Parser, Debug)]

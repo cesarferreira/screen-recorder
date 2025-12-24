@@ -62,6 +62,7 @@ impl Encoder for FfmpegEncoder {
     fn initialize(&mut self, width: u32, height: u32, fps: u32) -> anyhow::Result<()> {
         self.temp_dir = Some(TempDir::new()?);
         self.fps = fps;
+        // H.264/VP9 require dimensions divisible by 2
         self.width = width;
         self.height = height;
         Ok(())
@@ -122,6 +123,9 @@ impl Encoder for FfmpegEncoder {
             &self.fps.to_string(),
             "-i",
             input_pattern.to_str().unwrap(),
+            // Scale to even dimensions (required by H.264/VP9)
+            "-vf",
+            "scale=trunc(iw/2)*2:trunc(ih/2)*2",
             "-c:v",
             &self.codec,
             "-crf",

@@ -14,10 +14,14 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
-use capture::{check_permissions, list_targets, CaptureSession};
+use capture::{
+    check_permissions, get_running_apps, get_window_bounds, bring_app_to_front,
+    list_targets, select_region_interactive, CaptureSession,
+};
 use cli::{Cli, Command};
-use config::RecordingConfig;
+use config::{RecordingConfig, CaptureArea, Region, OutputFormat};
 use encode::create_encoder;
+use dialoguer::{theme::ColorfulTheme, FuzzySelect};
 
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
@@ -38,6 +42,73 @@ fn main() -> anyhow::Result<()> {
         }
         Some(Command::Permissions) => {
             check_permissions()?;
+        }
+        Some(Command::SelectRegion) => {
+            select_region_interactive()?;
+        }
+        Some(Command::RecordWindow(args)) => {
+            check_permissions()?;
+
+            // Get app name - either from args or by prompting
+            let app_name = if let Some(app) = args.app {
+                app
+            } else {
+                let apps = get_running_apps()?;
+                if apps.is_empty() {
+                    anyhow::bail!("No applications with windows found");
+                }
+
+                let selection = FuzzySelect::with_theme(&ColorfulTheme::default())
+                    .with_prompt("Select application to record")
+                    .items(&apps)
+                    .interact()?;
+
+                apps[selection].clone()
+            };
+
+            println!("{}", console::style(format!("Recording window: {}", app_name)).cyan());
+
+            // Bring app to front and get bounds
+            bring_app_to_front(&app_name)?;
+            let (x, y, width, height) = get_window_bounds(&app_name)?;
+
+            // Apply padding
+            let padding = args.padding as i32;
+            let x = (x - padding).max(0);
+            let y = (y - padding).max(0);
+            let width = width + (args.padding * 2);
+            let height = height + (args.padding * 2);
+
+            println!(
+                "{}",
+                console::style(format!("Window bounds: {}x{} at ({}, {})", width, height, x, y)).dim()
+            );
+
+            // Build config
+            let format: OutputFormat = args.format.into();
+            let mut output_path = args.output;
+            output_path.set_extension(format.extension());
+
+            let config = RecordingConfig {
+                output_path,
+                area: CaptureArea::Region(Region {
+                    x: x as f64,
+                    y: y as f64,
+                    width: width as f64,
+                    height: height as f64,
+                }),
+                framerate: args.fps.into(),
+                quality: args.quality.into(),
+                duration_limit: args.duration,
+                format,
+                show_cursor: true,
+            };
+
+            // Small delay to let user prepare
+            println!("{}", console::style("Starting in 2 seconds...").yellow());
+            std::thread::sleep(Duration::from_secs(2));
+
+            run_recording(config)?;
         }
     }
 

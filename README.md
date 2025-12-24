@@ -78,6 +78,19 @@ Recording Settings:
 Recording... Press Ctrl+C to stop
 ```
 
+### Record a Specific Window
+
+```bash
+# Interactive: select from running apps
+screen-recorder record-window -o demo.gif
+
+# Direct: specify the app name
+screen-recorder record-window -o terminal.gif --app Terminal --fps 15 -d 10
+
+# With padding around the window
+screen-recorder record-window -o code.mp4 --app "Visual Studio Code" --padding 20
+```
+
 ### Direct Recording
 
 ```bash
@@ -113,11 +126,13 @@ screen-recorder --help
 screen-recorder [COMMAND]
 
 Commands:
-  record       Start recording with specified options
-  wizard       Interactive wizard to configure and start recording
-  list         List available capture targets (displays and windows)
-  permissions  Check and request screen recording permissions
-  help         Print this message or the help of the given subcommand(s)
+  record         Start recording with specified options
+  wizard         Interactive wizard to configure and start recording
+  record-window  Record a specific application window
+  list           List available capture targets
+  select-region  Interactively select a region to get coordinates
+  permissions    Check and request screen recording permissions
+  help           Print this message or the help of the given subcommand(s)
 ```
 
 ### Record Options
@@ -130,6 +145,18 @@ Commands:
 | `-q, --quality` | Quality preset (low, medium, high, lossless) | medium |
 | `-d, --duration` | Maximum duration in seconds | unlimited |
 | `--region` | Custom region (x,y,width,height) | full screen |
+
+### Record-Window Options
+
+| Flag | Description | Default |
+|------|-------------|---------|
+| `-o, --output` | Output file path | required |
+| `-a, --app` | Application name (e.g., "Terminal", "iTerm") | interactive |
+| `-f, --format` | Output format (mp4, gif, webm) | mp4 |
+| `--fps` | Frame rate (15, 24, 30, 60) | 30 |
+| `-q, --quality` | Quality preset (low, medium, high, lossless) | medium |
+| `-d, --duration` | Maximum duration in seconds | unlimited |
+| `--padding` | Padding around window in pixels | 0 |
 
 ## Output Formats
 

@@ -77,10 +77,155 @@ pub fn list_targets() -> anyhow::Result<()> {
 
     println!(
         "\n{}",
-        style("Note: Window capture is not supported in this version.").dim()
+        style("Tip: Use 'screen-recorder select-region' to interactively select a window/region.").dim()
     );
 
     Ok(())
+}
+
+/// Get list of running applications with windows
+pub fn get_running_apps() -> anyhow::Result<Vec<String>> {
+    use std::process::Command;
+
+    let script = r#"
+        set appList to {}
+        tell application "System Events"
+            set allProcesses to (every process whose background only is false)
+            repeat with proc in allProcesses
+                set end of appList to name of proc
+            end repeat
+        end tell
+        set AppleScript's text item delimiters to linefeed
+        return appList as text
+    "#;
+
+    let output = Command::new("osascript")
+        .args(["-e", script])
+        .output()?;
+
+    if !output.status.success() {
+        anyhow::bail!("Failed to get running applications");
+    }
+
+    let apps: Vec<String> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    Ok(apps)
+}
+
+/// Get window bounds for an application
+pub fn get_window_bounds(app_name: &str) -> anyhow::Result<(i32, i32, u32, u32)> {
+    use std::process::Command;
+
+    let script = format!(
+        r#"
+        tell application "System Events"
+            tell process "{}"
+                if (count of windows) > 0 then
+                    set w to front window
+                    set {{x, y}} to position of w
+                    set {{width, height}} to size of w
+                    return (x as text) & "," & (y as text) & "," & (width as text) & "," & (height as text)
+                else
+                    error "No windows found for {}"
+                end if
+            end tell
+        end tell
+        "#,
+        app_name, app_name
+    );
+
+    let output = Command::new("osascript")
+        .args(["-e", &script])
+        .output()?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        anyhow::bail!("Failed to get window bounds for '{}': {}", app_name, stderr);
+    }
+
+    let bounds_str = String::from_utf8_lossy(&output.stdout);
+    let parts: Vec<i32> = bounds_str
+        .trim()
+        .split(',')
+        .filter_map(|s| s.trim().parse().ok())
+        .collect();
+
+    if parts.len() != 4 {
+        anyhow::bail!("Invalid bounds format: {}", bounds_str);
+    }
+
+    Ok((parts[0], parts[1], parts[2] as u32, parts[3] as u32))
+}
+
+/// Bring an application to the front
+pub fn bring_app_to_front(app_name: &str) -> anyhow::Result<()> {
+    use std::process::Command;
+
+    let script = format!(
+        r#"tell application "{}" to activate"#,
+        app_name
+    );
+
+    Command::new("osascript")
+        .args(["-e", &script])
+        .output()?;
+
+    // Give it a moment to come to front
+    std::thread::sleep(std::time::Duration::from_millis(300));
+
+    Ok(())
+}
+
+/// Uses macOS screencapture to interactively select a region and returns coordinates
+pub fn select_region_interactive() -> anyhow::Result<(i32, i32, u32, u32)> {
+    use std::process::Command;
+
+    println!("{}", style("Click and drag to select a region, or click a window...").cyan());
+
+    let temp_file = "/tmp/screen-recorder-region.png";
+
+    // Use screencapture -i for interactive selection, -o to hide shadow
+    let output = Command::new("screencapture")
+        .args(["-i", "-o", temp_file])
+        .output()?;
+
+    if !output.status.success() {
+        anyhow::bail!("Region selection cancelled");
+    }
+
+    // Read the captured image to get dimensions
+    let img = image::open(temp_file)?;
+    let width = img.width();
+    let height = img.height();
+
+    // Clean up temp file
+    let _ = std::fs::remove_file(temp_file);
+
+    // For now, we can't easily get the exact screen coordinates from screencapture
+    // But we can at least show the size and let user position it
+
+    println!(
+        "\n{} Selected region size: {}x{}",
+        style("✓").green(),
+        width,
+        height
+    );
+    println!(
+        "{}",
+        style("Note: Position the region manually with --region x,y,width,height").dim()
+    );
+    println!(
+        "\nExample: {} record -o video.mp4 --region 0,0,{},{}",
+        style("screen-recorder").cyan(),
+        width,
+        height
+    );
+
+    Ok((0, 0, width, height))
 }
 
 pub struct CaptureSession {
